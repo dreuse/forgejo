@@ -5,17 +5,39 @@ package db
 
 import (
 	"context"
+	"regexp"
+	"strings"
 
 	"forgejo.org/models/db"
 	issues_model "forgejo.org/models/issues"
 	indexer_internal "forgejo.org/modules/indexer/internal"
 	inner_db "forgejo.org/modules/indexer/internal/db"
 	"forgejo.org/modules/indexer/issues/internal"
+	"forgejo.org/modules/setting"
 
 	"xorm.io/builder"
 )
 
 var _ internal.Indexer = &Indexer{}
+
+var accentVariants = []string{"AÀÁÂÃÄÅ", "CÇ", "EÈÉÊË", "IÌÍÎÏ", "NÑ", "OÒÓÔÕÖ", "UÙÚÛÜ", "YÝ"}
+
+func contains(column, term string) builder.Cond {
+	if !setting.Database.Type.IsPostgreSQL() {
+		return db.BuildCaseInsensitiveLike(column, term)
+	}
+	var pattern strings.Builder
+	for _, letter := range regexp.QuoteMeta(strings.ToUpper(term)) {
+		class := string(letter)
+		for _, variants := range accentVariants {
+			if strings.ContainsRune(variants, letter) {
+				class = "[" + variants + "]"
+			}
+		}
+		pattern.WriteString(class)
+	}
+	return builder.Expr("upper("+column+") ~ ?", pattern.String())
+}
 
 // Indexer implements Indexer interface to use database's like search
 type Indexer struct {
@@ -62,14 +84,14 @@ func (i *Indexer) Search(ctx context.Context, options *internal.SearchOptions) (
 
 		for _, token := range options.Tokens {
 			match := builder.Or(
-				db.BuildCaseInsensitiveLike("issue.name", token.Term),
-				db.BuildCaseInsensitiveLike("issue.content", token.Term),
+				contains("issue.name", token.Term),
+				contains("issue.content", token.Term),
 				builder.In("issue.id", builder.Select("issue_id").
 					From("comment").
 					Where(builder.And(
 						builder.Eq{"type": issues_model.CommentTypeComment},
 						builder.In("issue_id", subQuery),
-						db.BuildCaseInsensitiveLike("content", token.Term),
+						contains("content", token.Term),
 					)),
 				),
 			)
