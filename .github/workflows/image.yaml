@@ -23,10 +23,37 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -tags 'sqlite sqlite_unlock_notify' ./modules/indexer/issues/...
+      - run: go test -tags 'sqlite sqlite_unlock_notify' ./modules/indexer/issues/... ./models/issues
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      pgsql:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: testgitea
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: |
+          make backend generate-ini-pgsql integrations.pgsql.test
+          ./integrations.pgsql.test -test.run 'TestCodeOwner|TestPullView_CodeOwner|TestIssueSearchIgnoresAccents'
+        env:
+          TEST_PGSQL_HOST: localhost:5432
+          TEST_STORAGE_TYPE: local
+          PROJECT_ROOT: ${{ github.workspace }}
+          PROJECT_CONF: tests/pgsql.ini
 
   image:
-    needs: test
+    needs: [test, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
