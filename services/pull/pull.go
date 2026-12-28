@@ -355,6 +355,7 @@ func TestPullRequest(ctx context.Context, doer *user_model.User, repoID, olderTh
 
 				pr.HeadCommitID = newCommitID
 				notify_service.PullRequestSynchronized(ctx, doer, pr)
+				RequestNewCodeOwners(ctx, pr)
 			}
 		}
 	}
@@ -381,6 +382,19 @@ func TestPullRequest(ctx context.Context, doer *user_model.User, repoID, olderTh
 		}
 		AddToTaskQueue(ctx, pr)
 	}
+}
+
+func RequestNewCodeOwners(ctx context.Context, pr *issues_model.PullRequest) {
+	if err := pr.Issue.LoadRepo(ctx); err != nil {
+		log.Error("LoadRepo: %v", err)
+		return
+	}
+	notifiers, err := issue_service.PullRequestCodeOwnersReview(ctx, pr.Issue, pr)
+	if err != nil {
+		log.Error("PullRequestCodeOwnersReview: %v", err)
+		return
+	}
+	issue_service.ReviewRequestNotify(ctx, pr.Issue, pr.Issue.Poster, notifiers)
 }
 
 // Mark old reviews as stale if diff to mergebase has changed.

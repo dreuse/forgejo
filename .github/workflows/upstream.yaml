@@ -1,0 +1,44 @@
+name: upstream
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: upstream-${{ github.ref }}
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: https://codeberg.org/forgejo/forgejo.git
+        shell: bash
+        run: |
+          stable='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          old=$(git tag --merged HEAD | grep -E "$stable" | sort -V | tail -1)
+          new=$(git ls-remote --tags --refs "$UPSTREAM" | sed 's#.*refs/tags/##' | grep -E "$stable" | sort -V | tail -1)
+          echo "merged: $old, newest: $new"
+          if [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -1)" = "$old" ]; then exit 0; fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --quiet "$UPSTREAM" "refs/tags/$new:refs/tags/$new"
+          ours=$(git rev-parse HEAD)
+          git diff --binary "$old" "$ours" > "$RUNNER_TEMP/ours.patch"
+          git checkout --quiet --detach "$new"
+          git apply --3way --index "$RUNNER_TEMP/ours.patch"
+          tree=$(git write-tree)
+          merged=$(git commit-tree "$tree" -p "$ours" -p "$new^{commit}" -m "chore: merge Forgejo $new")
+          git push --atomic origin "$merged:refs/heads/$GITHUB_REF_NAME" "refs/tags/$new"
+          gh workflow run image.yaml --ref "$GITHUB_REF_NAME"

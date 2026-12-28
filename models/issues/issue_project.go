@@ -191,19 +191,15 @@ func NumIssuesInProjects(ctx context.Context, pl []*project_model.Project, doer 
 // NumIssuesInProject returns the amount of issues assigned to the project which
 // the doer can access.
 func NumIssuesInProject(ctx context.Context, p *project_model.Project, doer *user_model.User, org *org_model.Organization, isClosed optional.Option[bool]) (int, error) {
-	numIssuesInProject := int(0)
-	bs, err := db.Find[project_model.Column](ctx, project_model.FindColumnOptions{
-		ListOptions: db.ListOptionsAll, ProjectID: p.ID,
-	})
-	if err != nil {
-		return 0, err
+	opts := &IssuesOptions{
+		ProjectID: p.ID,
+		IsClosed:  isClosed,
+		AllPublic: true,
 	}
-	im, err := LoadIssuesFromColumnList(ctx, bs, doer, org, isClosed)
-	if err != nil {
-		return 0, err
+	if doer != nil {
+		opts.User = doer
+		opts.Org = org
 	}
-	for _, il := range im {
-		numIssuesInProject += len(il)
-	}
-	return numIssuesInProject, nil
+	num, err := CountIssues(ctx, opts)
+	return int(num), err
 }

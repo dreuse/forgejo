@@ -938,24 +938,6 @@ func MergeBlockedByRejectedReview(ctx context.Context, protectBranch *git_model.
 	return rejectExist
 }
 
-// MergeBlockedByOfficialReviewRequests block merge because of some review request to official reviewer
-// of from official review
-func MergeBlockedByOfficialReviewRequests(ctx context.Context, protectBranch *git_model.ProtectedBranch, pr *PullRequest) bool {
-	if !protectBranch.BlockOnOfficialReviewRequests {
-		return false
-	}
-	has, err := db.GetEngine(ctx).Where("issue_id = ?", pr.IssueID).
-		And("type = ?", ReviewTypeRequest).
-		And("official = ?", true).
-		Exist(new(Review))
-	if err != nil {
-		log.Error("MergeBlockedByOfficialReviewRequests: %v", err)
-		return true
-	}
-
-	return has
-}
-
 // MergeBlockedByOutdatedBranch returns true if merge is blocked by an outdated head branch
 func MergeBlockedByOutdatedBranch(protectBranch *git_model.ProtectedBranch, pr *PullRequest) bool {
 	return protectBranch.BlockOnOutdatedBranch && pr.CommitsBehind > 0
@@ -965,9 +947,11 @@ func MergeBlockedByOutdatedBranch(protectBranch *git_model.ProtectedBranch, pr *
 // Return warning messages on parsing errors
 // We're trying to do the best we can when parsing a file.
 // Invalid lines are skipped. Non-existent users and teams too.
-func GetCodeOwnersFromReader(ctx context.Context, rc io.ReadCloser, truncated bool) ([]*CodeOwnerRule, []string) {
+func GetCodeOwnersFromReader(ctx context.Context, rc io.ReadCloser, treePath string, truncated bool) (*CodeOwners, []string, error) {
 	defer rc.Close()
+	github := treePath == githubCodeOwnersFile
 	scanner := bufio.NewScanner(rc)
+	scanner.Buffer(nil, int(setting.UI.MaxDisplayFileSize)+1)
 
 	var rules []*CodeOwnerRule
 	var warnings []string
@@ -978,11 +962,14 @@ func GetCodeOwnersFromReader(ctx context.Context, rc io.ReadCloser, truncated bo
 		tokens := TokenizeCodeOwnersLine(scanner.Text())
 		if len(tokens) == 0 {
 			continue
-		} else if len(tokens) < 2 {
+		} else if len(tokens) < 2 && !github {
 			warnings = append(warnings, fmt.Sprintf("Line: %d: incorrect format", line))
 			continue
 		}
-		rule, wr := ParseCodeOwnersLine(ctx, tokens)
+		rule, wr, err := ParseCodeOwnersLine(ctx, tokens, github)
+		if err != nil {
+			return nil, warnings, fmt.Errorf("line %d: %w", line, err)
+		}
 		for _, w := range wr {
 			warnings = append(warnings, fmt.Sprintf("Line: %d: %s", line, w))
 		}
@@ -993,13 +980,58 @@ func GetCodeOwnersFromReader(ctx context.Context, rc io.ReadCloser, truncated bo
 		rules = append(rules, rule)
 	}
 	if err := scanner.Err(); err != nil {
-		warnings = append(warnings, err.Error())
+		return nil, warnings, err
 	}
 	if truncated {
-		warnings = append(warnings, fmt.Sprintf("File too big: truncated while on line %d", line))
+		return nil, warnings, fmt.Errorf("file too big: truncated while on line %d", line)
 	}
 
-	return rules, warnings
+	return &CodeOwners{rules: rules, lastMatchWins: github}, warnings, nil
+}
+
+const githubCodeOwnersFile = ".github/CODEOWNERS"
+
+var CodeOwnersFiles = []string{"CODEOWNERS", "docs/CODEOWNERS", ".gitea/CODEOWNERS", ".forgejo/CODEOWNERS", githubCodeOwnersFile}
+
+type CodeOwners struct {
+	rules         []*CodeOwnerRule
+	lastMatchWins bool
+}
+
+func (owners *CodeOwners) RulesFor(file string) []*CodeOwnerRule {
+	var matching []*CodeOwnerRule
+	for _, rule := range owners.rules {
+		if rule.Rule.MatchString(file) != rule.Negative {
+			matching = append(matching, rule)
+		}
+	}
+	if owners.lastMatchWins && len(matching) > 0 {
+		return matching[len(matching)-1:]
+	}
+	return matching
+}
+
+var githubWildcards = strings.NewReplacer(
+	`/\*\*/`, `/(?:.*/)?`,
+	`\*\*/`, `(?:.*/)?`,
+	`\*\*`, `.*`,
+	`\*`, `[^/]*`,
+	`\?`, `[^/]`,
+)
+
+func githubPatternToRegexp(pattern string) string {
+	if !strings.Contains(strings.TrimSuffix(pattern, "/"), "/") {
+		pattern = "**/" + pattern
+	}
+	pattern = strings.TrimPrefix(pattern, "/")
+	if strings.HasSuffix(pattern, "/") {
+		pattern += "**"
+	}
+	expression := githubWildcards.Replace(regexp.QuoteMeta(pattern))
+	if pattern != "*" && !strings.HasSuffix(pattern, "/*") {
+		expression += "(?:/.*)?"
+	}
+	return "(?s:" + expression + ")"
 }
 
 type CodeOwnerRule struct {
@@ -1009,7 +1041,7 @@ type CodeOwnerRule struct {
 	Teams    []*org_model.Team
 }
 
-func ParseCodeOwnersLine(ctx context.Context, tokens []string) (*CodeOwnerRule, []string) {
+func ParseCodeOwnersLine(ctx context.Context, tokens []string, github bool) (*CodeOwnerRule, []string, error) {
 	var err error
 	rule := &CodeOwnerRule{
 		Users:    make([]*user_model.User, 0),
@@ -1019,10 +1051,17 @@ func ParseCodeOwnersLine(ctx context.Context, tokens []string) (*CodeOwnerRule, 
 
 	warnings := make([]string, 0)
 
-	rule.Rule, err = regexp.Compile(fmt.Sprintf("^%s$", strings.TrimPrefix(tokens[0], "!")))
+	pattern := strings.TrimPrefix(tokens[0], "!")
+	if github {
+		if rule.Negative {
+			return nil, append(warnings, "negated patterns are not supported"), nil
+		}
+		pattern = githubPatternToRegexp(pattern)
+	}
+	rule.Rule, err = regexp.Compile(fmt.Sprintf("^%s$", pattern))
 	if err != nil {
 		warnings = append(warnings, fmt.Sprintf("incorrect codeowner regexp: %s", err))
-		return nil, warnings
+		return nil, warnings, nil
 	}
 
 	for _, user := range tokens[1:] {
@@ -1039,37 +1078,45 @@ func ParseCodeOwnersLine(ctx context.Context, tokens []string) (*CodeOwnerRule, 
 			teamName := s[1]
 
 			org, err := org_model.GetOrgByName(ctx, orgName)
-			if err != nil {
+			if org_model.IsErrOrgNotExist(err) {
 				warnings = append(warnings, fmt.Sprintf("incorrect codeowner organization: %s", user))
 				continue
+			} else if err != nil {
+				return nil, warnings, err
 			}
-			teams, err := org.LoadTeams(ctx)
-			if err != nil {
+			team, err := org_model.GetTeam(ctx, org.ID, teamName)
+			if org_model.IsErrTeamNotExist(err) {
 				warnings = append(warnings, fmt.Sprintf("incorrect codeowner team: %s", user))
 				continue
+			} else if err != nil {
+				return nil, warnings, err
 			}
-
-			for _, team := range teams {
-				if team.Name == teamName {
-					rule.Teams = append(rule.Teams, team)
-				}
-			}
+			rule.Teams = append(rule.Teams, team)
 		} else {
-			u, err := user_model.GetUserByName(ctx, user)
-			if err != nil {
+			getUser := user_model.GetUserByName
+			if strings.Contains(user, "@") {
+				getUser = user_model.GetUserByEmail
+			}
+			u, err := getUser(ctx, user)
+			if user_model.IsErrUserNotExist(err) {
 				warnings = append(warnings, fmt.Sprintf("incorrect codeowner user: %s", user))
 				continue
+			} else if err != nil {
+				return nil, warnings, err
 			}
 			rule.Users = append(rule.Users, u)
 		}
 	}
 
 	if (len(rule.Users) == 0) && (len(rule.Teams) == 0) {
+		if github {
+			return rule, warnings, nil
+		}
 		warnings = append(warnings, "no users/groups matched")
-		return nil, warnings
+		return nil, warnings, nil
 	}
 
-	return rule, warnings
+	return rule, warnings, nil
 }
 
 func TokenizeCodeOwnersLine(line string) []string {

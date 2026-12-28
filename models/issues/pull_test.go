@@ -5,6 +5,8 @@ package issues_test
 
 import (
 	"fmt"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -445,6 +447,60 @@ func TestParseCodeOwnersLine(t *testing.T) {
 	for _, g := range given {
 		tokens := issues_model.TokenizeCodeOwnersLine(g.Line)
 		assert.Equal(t, g.Tokens, tokens, "Codeowners tokenizer failed")
+	}
+}
+
+func TestGitHubCodeOwners(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+
+	for _, test := range []struct {
+		pattern  string
+		matches  []string
+		excludes []string
+	}{
+		{"*", []string{"README.md", "docs/deep/file.txt"}, nil},
+		{"/*", []string{"README.md"}, []string{"secrets/key.yaml"}},
+		{"/docs/", []string{"docs/line\nbreak.md"}, nil},
+		{"*.js", []string{"index.js", "web/src/index.js"}, []string{"index.jsx"}},
+		{"/build/logs/", []string{"build/logs/today.log", "build/logs/deep/today.log"}, []string{"src/build/logs/today.log", "build/logs"}},
+		{"docs/*", []string{"docs/getting-started.md"}, []string{"docs/build-app/troubleshooting.md", "src/docs/file.md"}},
+		{"apps/", []string{"apps/main.go", "src/apps/deep/main.go"}, []string{"myapps/main.go"}},
+		{"/docs/", []string{"docs/deep/file.md"}, []string{"src/docs/file.md"}},
+		{"/scripts", []string{"scripts", "scripts/deploy.sh"}, []string{"scripts-old/deploy.sh", "src/scripts/deploy.sh"}},
+		{"**/logs", []string{"logs/today.log", "build/logs/today.log", "deeply/nested/logs"}, []string{"logs-old/today.log"}},
+		{"src/**/test.go", []string{"src/test.go", "src/deep/er/test.go"}, []string{"src/mytest.go"}},
+		{"src/**", []string{"src/main.go", "src/deep/main.go"}, []string{"srcs/main.go"}},
+		{"file?.txt", []string{"file1.txt"}, []string{"file.txt", "file12.txt"}},
+		{"a.b", []string{"a.b"}, []string{"axb"}},
+	} {
+		owners, warnings, err := issues_model.GetCodeOwnersFromReader(db.DefaultContext,
+			io.NopCloser(strings.NewReader(test.pattern+" @user2")), ".github/CODEOWNERS", false)
+		require.NoError(t, err)
+		assert.Empty(t, warnings, test.pattern)
+		for _, file := range test.matches {
+			assert.Len(t, owners.RulesFor(file), 1, "%s should match %s", test.pattern, file)
+		}
+		for _, file := range test.excludes {
+			assert.Empty(t, owners.RulesFor(file), "%s should not match %s", test.pattern, file)
+		}
+	}
+
+	owners, _, err := issues_model.GetCodeOwnersFromReader(db.DefaultContext,
+		io.NopCloser(strings.NewReader("* @user2\n/apps/ @user4\n/apps/public\n!/secret @user4\n")), ".github/CODEOWNERS", false)
+	require.NoError(t, err)
+	for file, expected := range map[string][]int64{
+		"README.md":           {2},
+		"apps/main.go":        {4},
+		"apps/public/main.go": nil,
+		"secret":              {2},
+	} {
+		var actual []int64
+		for _, rule := range owners.RulesFor(file) {
+			for _, user := range rule.Users {
+				actual = append(actual, user.ID)
+			}
+		}
+		assert.Equal(t, expected, actual, file)
 	}
 }
 
