@@ -317,6 +317,7 @@ func procReceivePullRequest(ctx context.Context,
 		notify_service.PullRequestPushCommits(ctx, pusher, pr, comment)
 	}
 	notify_service.PullRequestSynchronized(ctx, pusher, pr)
+	pull_service.RequestNewCodeOwners(ctx, pr)
 
 	// this always seems to be false
 	isForcePush := comment != nil && comment.IsForcePush

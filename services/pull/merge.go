@@ -202,6 +202,21 @@ func GetDefaultMergeMessage(ctx context.Context, baseGitRepo *git.Repository, pr
 	return getMergeMessage(ctx, baseGitRepo, pr, mergeStyle, nil)
 }
 
+func reviewedHeadCommitID(ctx context.Context, pr *issues_model.PullRequest, baseGitRepo *git.Repository, expected string) (string, error) {
+	rule, err := git_model.GetFirstMatchProtectedBranchRule(ctx, pr.BaseRepoID, pr.BaseBranch)
+	if err != nil || rule == nil || !rule.BlockOnOfficialReviewRequests {
+		return expected, err
+	}
+	reviewed, err := baseGitRepo.GetRefCommitID(pr.GetGitRefName())
+	if err != nil {
+		return "", err
+	}
+	if expected != "" && expected != reviewed {
+		return "", models.ErrSHADoesNotMatch{GivenSHA: expected, CurrentSHA: reviewed}
+	}
+	return reviewed, nil
+}
+
 // Merge merges pull request to base repository.
 // Caller should check PR is ready to be merged (review and status checks)
 func Merge(ctx context.Context, pr *issues_model.PullRequest, doer *user_model.User, baseGitRepo *git.Repository, mergeStyle repo_model.MergeStyle, expectedHeadCommitID, message string, wasAutoMerged bool) error {
@@ -245,6 +260,11 @@ func Merge(ctx context.Context, pr *issues_model.PullRequest, doer *user_model.U
 	// Check if merge style is correct and allowed
 	if !prConfig.IsMergeStyleAllowed(mergeStyle) {
 		return models.ErrInvalidMergeStyle{ID: pr.BaseRepo.ID, Style: mergeStyle}
+	}
+
+	expectedHeadCommitID, err = reviewedHeadCommitID(ctx, pr, baseGitRepo, expectedHeadCommitID)
+	if err != nil {
+		return err
 	}
 
 	defer func() {
@@ -526,7 +546,7 @@ func CheckPullBranchProtections(ctx context.Context, pr *issues_model.PullReques
 			Reason: "There are requested changes",
 		}
 	}
-	if issues_model.MergeBlockedByOfficialReviewRequests(ctx, pb, pr) {
+	if issue_service.MergeBlockedByReviewRequests(ctx, pb, pr) {
 		return pb, models.ErrDisallowedToMerge{
 			Reason: "There are official review requests",
 		}
