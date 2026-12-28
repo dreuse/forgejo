@@ -246,8 +246,8 @@ func TestProjectPermissionsAndConsistency(t *testing.T) {
 		if expectedStatus == http.StatusOK {
 			issue := &issues_model.Issue{ID: issue.ID}
 			unittest.AssertExistsAndLoadBean(t, issue)
-			issue.LoadProject(ctx)
-			require.Equal(t, project.ID, issue.Project.ID)
+			require.NoError(t, issue.LoadProject(ctx))
+			require.True(t, issue.IsInProject(project.ID))
 		}
 	}
 
@@ -2253,4 +2253,44 @@ func TestPostIssuePullProjectEndpoint(t *testing.T) {
 
 	path2 := fmt.Sprintf("/%s/%s/pulls/projects?id=%d", user.Name, repo.Name, repoProject2.ID)
 	sessionPOST(t, session, path2, http.StatusNotFound)
+}
+
+func TestIssueOnSeveralProjects(t *testing.T) {
+	defer tests.PrepareTestEnv(t)()
+	session := loginUser(t, "user2")
+	change := func(action string, projectID int64) {
+		t.Helper()
+		session.MakeRequest(t, NewRequestWithValues(t, "POST", "/user2/repo1/issues/projects", map[string]string{
+			"issue_ids": "1",
+			"id":        strconv.FormatInt(projectID, 10),
+			"action":    action,
+		}), http.StatusOK)
+	}
+	assertProjects := func(expected ...int64) {
+		t.Helper()
+		issue := unittest.AssertExistsAndLoadBean(t, &issues_model.Issue{ID: 1})
+		require.NoError(t, issue.LoadProject(t.Context()))
+		var actual []int64
+		for _, project := range issue.Projects {
+			actual = append(actual, project.ID)
+		}
+		assert.Equal(t, expected, actual)
+	}
+	column := unittest.AssertExistsAndLoadBean(t, &project_model.ProjectIssue{IssueID: 1, ProjectID: 1}).ProjectColumnID
+
+	change("attach", 4)
+	assertProjects(1, 4)
+	change("", 1)
+	assertProjects(1, 4)
+	unittest.AssertExistsAndLoadBean(t, &project_model.ProjectIssue{IssueID: 1, ProjectID: 1, ProjectColumnID: column})
+
+	page := NewHTMLParser(t, session.MakeRequest(t, NewRequest(t, "GET", "/user2/repo1/issues/1"), http.StatusOK).Body)
+	page.AssertElement(t, "#project_1", true)
+	page.AssertElement(t, "#project_4", true)
+
+	change("detach", 1)
+	assertProjects(4)
+	change("attach", 1)
+	change("clear", 0)
+	assertProjects()
 }

@@ -60,11 +60,11 @@ func MoveIssuesOnProjectColumn(ctx context.Context, column *project_model.Column
 	return nil
 }
 
-// RemoveIssueFromProject removes a ProjectIssue from a Project.
+// RemoveIssueFromProject removes a ProjectIssue from the Project of the given column.
 func RemoveIssueFromProject(ctx context.Context, issue *issues_model.Issue, doer *user_model.User, columnID int64) error {
-	projectIssue := &project_model.ProjectIssue{
-		ProjectID:       0,
-		ProjectColumnID: columnID,
+	column, err := project_model.GetColumn(ctx, columnID)
+	if err != nil {
+		return err
 	}
-	return issues_model.IssueAssignOrRemoveProject(ctx, issue, doer, projectIssue)
+	return issues_model.RemoveIssueFromProjects(ctx, issue, doer, column.ProjectID)
 }

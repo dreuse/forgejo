@@ -1,4 +1,4 @@
-<div class="ui {{if or (not .HasIssuesOrPullsWritePermission) .Repository.IsArchived}}disabled{{end}} floating jump select-project dropdown">
+<div class="ui {{if or (not .HasIssuesOrPullsWritePermission) .Repository.IsArchived}}disabled{{end}} floating jump select-project select-projects dropdown">
 	<a class="text muted flex-text-block">
 		<strong>{{ctx.Locale.Tr "repo.issues.new.projects"}}</strong>
 		{{if and .HasIssuesOrPullsWritePermission (not .Repository.IsArchived)}}
@@ -24,8 +24,10 @@
 				{{ctx.Locale.Tr "repo.issues.new.open_projects"}}
 			</div>
 			{{range .OpenProjects}}
-				<a class="item muted sidebar-item-link" data-id="{{.ID}}" data-href="{{.Link ctx}}">
-					{{svg .IconName 16 "tw-mr-2"}}{{.Title}}
+				{{$checked := $.Issue.IsInProject .ID}}
+				<a class="{{if $checked}}checked {{end}}item muted" href="#" data-id="{{.ID}}" data-id-selector="#project_{{.ID}}">
+					<span class="octicon-check {{if not $checked}}tw-invisible{{end}}">{{svg "octicon-check"}}</span>
+					{{svg .IconName 16 "tw-mx-2"}}{{.Title}}
 				</a>
 			{{end}}
 		{{end}}
@@ -35,20 +37,20 @@
 				{{ctx.Locale.Tr "repo.issues.new.closed_projects"}}
 			</div>
 			{{range .ClosedProjects}}
-				<a class="item muted sidebar-item-link" data-id="{{.ID}}" data-href="{{.Link ctx}}">
-					{{svg .IconName 16 "tw-mr-2"}}{{.Title}}
+				{{$checked := $.Issue.IsInProject .ID}}
+				<a class="{{if $checked}}checked {{end}}item muted" href="#" data-id="{{.ID}}" data-id-selector="#project_{{.ID}}">
+					<span class="octicon-check {{if not $checked}}tw-invisible{{end}}">{{svg "octicon-check"}}</span>
+					{{svg .IconName 16 "tw-mx-2"}}{{.Title}}
 				</a>
 			{{end}}
 		{{end}}
 	</div>
 </div>
-<div class="ui select-project list">
-	<span class="no-select item {{if .Issue.Project}}tw-hidden{{end}}">{{ctx.Locale.Tr "repo.issues.new.no_projects"}}</span>
-	<div class="selected">
-		{{if .Issue.Project}}
-			<a class="item muted sidebar-item-link" href="{{.Issue.Project.Link ctx}}">
-				{{svg .Issue.Project.IconName 16 "tw-mr-2"}}{{.Issue.Project.Title}}
-			</a>
-		{{end}}
-	</div>
+<div class="ui projects list">
+	<span class="no-select item {{if .Issue.Projects}}tw-hidden{{end}}">{{ctx.Locale.Tr "repo.issues.new.no_projects"}}</span>
+	{{range .Issue.Projects}}
+		<a class="item muted sidebar-item-link" id="project_{{.ID}}" href="{{.Link ctx}}">
+			{{svg .IconName 16 "tw-mr-2"}}{{.Title}}
+		</a>
+	{{end}}
 </div>

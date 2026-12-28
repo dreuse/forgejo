@@ -383,18 +383,23 @@ func UpdateIssueProject(ctx *context.Context) {
 		return
 	}
 
-	if err := issues.LoadProjects(ctx); err != nil {
-		ctx.ServerError("LoadProjects", err)
-		return
-	}
 	if _, err := issues.LoadRepositories(ctx); err != nil {
 		ctx.ServerError("LoadRepositories", err)
 		return
 	}
 
 	projectID := ctx.FormInt64("id")
+	detach := ctx.FormString("action") == "detach"
+	if detach && projectID <= 0 {
+		ctx.Error(http.StatusBadRequest)
+		return
+	}
 	for _, issue := range issues {
-		if issue.Project != nil && issue.Project.ID == projectID {
+		if detach {
+			if err := issues_model.RemoveIssueFromProjects(ctx, issue, ctx.Doer, projectID); err != nil {
+				ctx.ServerError("RemoveIssueFromProjects", err)
+				return
+			}
 			continue
 		}
 		projectIssue := &project_model.ProjectIssue{

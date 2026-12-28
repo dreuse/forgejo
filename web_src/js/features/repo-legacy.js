@@ -227,6 +227,7 @@ export function initRepoCommentForm() {
   // Init labels and assignees
   initListSubmits('select-label', 'labels');
   initListSubmits('select-assignees', 'assignees');
+  initListSubmits('select-projects', 'projects');
   initRepoIssueAssignMe();
   initListSubmits('select-assignees-modify', 'assignees');
   initListSubmits('select-reviewers-modify', 'assignees');
@@ -297,7 +298,7 @@ export function initRepoCommentForm() {
   }
 
   // Milestone, Assignee, Project
-  selectItem('.select-project', '#project_id');
+  selectItem('.select-project:not(.select-projects)', '#project_id');
   selectItem('.select-milestone', '#milestone_id');
   selectItem('.select-assignee', '#assignee_ids');
 }

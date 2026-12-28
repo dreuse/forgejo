@@ -172,7 +172,7 @@ func (issues IssueList) LoadMilestones(ctx context.Context) error {
 
 func (issues IssueList) LoadProjects(ctx context.Context) error {
 	issueIDs := issues.getIssueIDs()
-	projectMaps := make(map[int64]*project_model.Project, len(issues))
+	projectMaps := make(map[int64][]*project_model.Project, len(issues))
 
 	type projectWithIssueID struct {
 		*project_model.Project `xorm:"extends"`
@@ -186,17 +186,21 @@ func (issues IssueList) LoadProjects(ctx context.Context) error {
 			Select("project.*, project_issue.issue_id").
 			Join("INNER", "project_issue", "project.id = project_issue.project_id").
 			In("project_issue.issue_id", issueIDChunk).
+			Asc("project_issue.id").
 			Find(&projects)
 		if err != nil {
 			return err
 		}
 		for _, project := range projects {
-			projectMaps[project.IssueID] = project.Project
+			projectMaps[project.IssueID] = append(projectMaps[project.IssueID], project.Project)
 		}
 	}
 
 	for _, issue := range issues {
-		issue.Project = projectMaps[issue.ID]
+		issue.Project, issue.Projects = nil, projectMaps[issue.ID]
+		if len(issue.Projects) > 0 {
+			issue.Project = issue.Projects[0]
+		}
 	}
 	return nil
 }
