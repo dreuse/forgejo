@@ -61,7 +61,7 @@ func (i *Indexer) Search(ctx context.Context, options *internal.SearchOptions) (
 		subQuery := builder.Select("id").From("issue").Where(repoCond)
 
 		for _, token := range options.Tokens {
-			cond = builder.Or(
+			match := builder.Or(
 				db.BuildCaseInsensitiveLike("issue.name", token.Term),
 				db.BuildCaseInsensitiveLike("issue.content", token.Term),
 				builder.In("issue.id", builder.Select("issue_id").
@@ -74,13 +74,20 @@ func (i *Indexer) Search(ctx context.Context, options *internal.SearchOptions) (
 				),
 			)
 
-			if ref, err := token.ParseIssueReference(); err != nil {
-				cond = builder.Or(
+			if ref, err := token.ParseIssueReference(); err == nil {
+				match = builder.Or(
 					builder.Eq{"`index`": ref},
-					cond,
+					match,
 				)
-				priorityIssueIndex = ref
+				if token.Kind != internal.BoolOptNot {
+					priorityIssueIndex = ref
+				}
 			}
+
+			if token.Kind == internal.BoolOptNot {
+				match = builder.Not{match}
+			}
+			cond = cond.And(match)
 		}
 	}
 

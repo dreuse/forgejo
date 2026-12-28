@@ -87,6 +87,48 @@ func searchIssueWithKeyword(t *testing.T) {
 			},
 			[]int64{1},
 		},
+		{
+			"good first",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{1},
+		},
+		{
+			"first good",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{1},
+		},
+		{
+			"good second",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{},
+		},
+		{
+			"second good",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{},
+		},
+		{
+			"#5",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{11},
+		},
+		{
+			"for -second",
+			&SearchOptions{
+				RepoIDs: []int64{1},
+			},
+			[]int64{11, 5, 3, 1},
+		},
 	}
 
 	ctx := t.Context()
